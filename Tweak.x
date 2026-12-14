@@ -14,7 +14,9 @@ static NSString *const WCHideLargeText = @"com.mjh.wctabbarglass.hideLargeText";
 static char WCStateKey, WCGestureKey, WCBarSnapshotKey, WCCompositedSnapshotKey;
 static NSHashTable<UIView *> *WCBars;
 
+@class WCGlassState;
 @interface WCBarSnapshotContext : NSObject
+@property(nonatomic,strong) WCGlassState *preparedPlate;
 @property(nonatomic) UIEdgeInsets insets;
 @property(nonatomic) NSUInteger itemCount;
 @property(nonatomic) NSUInteger selectedIndex;
@@ -36,6 +38,8 @@ static void WCStopBlurAnimator(UIViewPropertyAnimator *animator) {
 
 @interface WCGlassState : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIView *bar;
+@property(nonatomic,strong) WCGlassState *sparePlate;
+@property(nonatomic) BOOL preparingPlate;
 @property(nonatomic,strong) UIView *plate;
 @property(nonatomic,strong) UIVisualEffectView *blur;
 @property(nonatomic,strong) UIView *baseFill;
@@ -741,6 +745,46 @@ static void WCLayout(UIView *bar);
 }
 @end
 
+static WCGlassState *WCNewPlate(void) {
+    WCGlassState *state = [WCGlassState new];
+    state.plate = [UIView new];
+    state.plate.userInteractionEnabled = NO;
+    state.plate.accessibilityElementsHidden = YES;
+    // The native tab-bar bridge handles supported iOS 26 hosts. Stand-alone
+    // plates use an adjustable blur, including MMTabBar on newer systems.
+    state.wash = [CAGradientLayer layer];
+    UIVisualEffectView *blurView = [[UIVisualEffectView alloc] initWithEffect:nil];
+    state.blur = blurView;
+    state.baseFill = [UIView new];
+    [state.plate addSubview:blurView];
+    [state.plate addSubview:state.baseFill];
+    state.rim = WCArtwork(WCRimStart,WCRimEnd,32);
+    [state.plate addSubview:state.rim];
+    state.selection = [UIView new];
+    [state.plate addSubview:state.selection];
+    return state;
+}
+
+// Keep one detached plate per live MMTabBar. Never reuse the live view or its animator.
+static void WCPrepareSparePlate(WCGlassState *live) {
+    if (!live || live.preparingPlate || live.sparePlate) return;
+    live.preparingPlate = YES;
+    __weak WCGlassState *weakLive = live;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 550 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        WCGlassState *owner = weakLive;
+        owner.preparingPlate = NO;
+        if (!owner.bar || objc_getAssociatedObject(owner.bar,&WCStateKey) != owner ||
+            owner.sparePlate || !owner.blurAnimator ||
+            UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        WCGlassState *spare = WCNewPlate();
+        spare.plate.overrideUserInterfaceStyle = owner.bar.traitCollection.userInterfaceStyle;
+        spare.plate.bounds = owner.plate.bounds;
+        spare.blur.frame = spare.plate.bounds;
+        WCUpdateBlur(spare,owner.blurAnimator.fractionComplete);
+        owner.sparePlate = spare;
+    });
+}
+
 static void WCLayout(UIView *bar) {
     WCTabBarView *custom = [bar isKindOfClass:NSClassFromString(@"WCTabBarView")] ? (WCTabBarView *)bar : nil;
     UITabBar *system = [bar isKindOfClass:UITabBar.class] ? (UITabBar *)bar : nil;
@@ -778,7 +822,8 @@ static void WCLayout(UIView *bar) {
     }
     if (!bar.window && !snapshot) return;
     if (!state) {
-        state = [WCGlassState new];
+        state = snapshot.preparedPlate ?: WCNewPlate();
+        snapshot.preparedPlate = nil;
         state.bar = bar;
         state.updating = YES;
         state.displayedIndex = NSNotFound;
@@ -792,22 +837,7 @@ static void WCLayout(UIView *bar) {
         state.labelFonts = [NSMapTable weakToStrongObjectsMapTable];
         state.labelFrames = [NSMapTable weakToStrongObjectsMapTable];
         state.labelHidden = [NSMapTable weakToStrongObjectsMapTable];
-        state.plate = [UIView new];
-        state.plate.userInteractionEnabled = NO;
-        state.plate.accessibilityElementsHidden = YES;
-        // The native tab-bar bridge handles supported iOS 26 hosts. Stand-alone
-        // plates use an adjustable blur, including MMTabBar on newer systems.
-        state.wash = [CAGradientLayer layer];
         [bar.layer insertSublayer:state.wash atIndex:0];
-        UIVisualEffectView *blurView = [[UIVisualEffectView alloc] initWithEffect:nil];
-        state.blur = blurView;
-        state.baseFill = [UIView new];
-        [state.plate addSubview:blurView];
-        [state.plate addSubview:state.baseFill];
-        state.rim = WCArtwork(WCRimStart,WCRimEnd,32);
-        [state.plate addSubview:state.rim];
-        state.selection = [UIView new];
-        [state.plate addSubview:state.selection];
         if (!snapshot) {
             state.pan = [[UIPanGestureRecognizer alloc] initWithTarget:state action:@selector(wcg_handlePan:)];
             state.pan.maximumNumberOfTouches = 1;
@@ -827,6 +857,7 @@ static void WCLayout(UIView *bar) {
     CGFloat opacity = solid ? 1 : 1-WCValue(WCTransparency);
     CGFloat fraction = WCValue(WCBlur)*opacity;
     WCUpdateBlur(state,fraction);
+    if (system && !snapshot) WCPrepareSparePlate(state);
     [UIView performWithoutAnimation:^{
         BOOL hideTitles = [NSUserDefaults.standardUserDefaults boolForKey:WCHideLargeText];
         if (!hideTitles && state.labelHidden.count) {
@@ -1069,6 +1100,7 @@ static void WCRefreshAfterActivation(void) {
         WCGlassState *state = objc_getAssociatedObject(bar,&WCStateKey);
         if (!state.wash) continue;
         // Foregrounding can replace the backdrop even when the animator's fraction is unchanged.
+        state.sparePlate = nil;
         WCInvalidateBlur(state);
         WCLayout(bar);
     }
@@ -1135,6 +1167,16 @@ static UIView *WCPrepareBarSnapshot(UIView *view, UIView *bar) {
     view.userInteractionEnabled = NO;
     view.accessibilityElementsHidden = YES;
     // A transition view must be ready before attachment; the real bar may stay hidden throughout.
+    if (system) {
+        WCGlassState *live = objc_getAssociatedObject(bar,&WCStateKey);
+        WCGlassState *spare = live.sparePlate;
+        live.sparePlate = nil;
+        if (spare && spare.plate.overrideUserInterfaceStyle == view.overrideUserInterfaceStyle &&
+            spare.blurAnimator.state == UIViewAnimatingStateActive) {
+            context.preparedPlate = spare;
+        }
+        WCPrepareSparePlate(live);
+    }
     WCLayout(view);
     return view;
 }

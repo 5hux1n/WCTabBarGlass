@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
-#define WCGVersion @"1.0.3+11~dev1"
+#define WCGVersion @"1.0.5"
 typedef NS_ENUM(NSInteger, WCGAboutRow) {
     kFNSourceEntry, kFNTelegramEntry, kFNCoffeeEntry, WCGAboutRowCount
 };

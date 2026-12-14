@@ -8,9 +8,15 @@
 - 可调整模糊程度和底色强度，适配浅色与深色模式。
 - 点击标签或在底栏上左右滑动即可切换页面。
 
+## 安装
+
+在 [Junhong 越狱源](https://apt.mjh.im/) 搜索「微信底栏玻璃」，或从 [GitHub Releases](https://github.com/5hux1n/WCTabBarGlass/releases/latest) 下载与设备匹配的 Rootful（有根）、Rootless（无根）或 RootHide（隐根）安装包。
+
 ## 使用
 
 安装后重启微信，用两根手指同时长按底栏约半秒，即可打开设置。插件默认关闭，开启后可以实时调整效果。
+
+遇到问题可在 [PingMe](https://pingme.pm/wctabbarglass) 提交反馈。
 
 ## 编译
 
@@ -20,7 +26,7 @@
 make clean package FINALPACKAGE=1
 ```
 
-构建 RootHide 版本时，将 `THEOS` 指向 RootHide 版 Theos，再运行以下命令。安装包均输出到 `packages/`。
+构建 RootHide 版本时，将 `THEOS` 指向 RootHide 版 Theos，再运行以下命令。构建 Rootful 版本时使用 `make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=`。安装包均输出到 `packages/`。
 
 ```bash
 make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
